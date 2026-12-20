@@ -1,9 +1,9 @@
-name: tmp cua8 mac probe (PR 173479, temporary)
+name: tmp cua9 mac probe (PR 173479, temporary)
 
 # Temporary isolated probe; runs only on pushes to this throwaway branch.
 on:
   push:
-    branches: ['tmp/cua8-mac-173479']
+    branches: ['tmp/cua9-mac-173479']
 
 permissions:
   contents: read
@@ -14,12 +14,12 @@ jobs:
     runs-on: blacksmith-12vcpu-macos-latest
     timeout-minutes: 25
     env:
-      PR_SHA: d5237ea023bcadf37bfe63aabd9725f1c2917c60
+      PR_SHA: ac6c040f67165148c1cb746c3bade9083b740d96
     steps:
       - name: Checkout exact PR SHA
         uses: useblacksmith/checkout@25227e61ff9dafe400e22fa487b673eac4e4409a  # v1
         with:
-          ref: d5237ea023bcadf37bfe63aabd9725f1c2917c60
+          ref: ac6c040f67165148c1cb746c3bade9083b740d96
           persist-credentials: false
       - name: Checkout probe tooling
         uses: useblacksmith/checkout@25227e61ff9dafe400e22fa487b673eac4e4409a  # v1
@@ -77,17 +77,15 @@ jobs:
           echo "$sha  $RUNNER_TEMP/cua.tgz" | shasum -a 256 -c -
           mkdir -p "$RUNNER_TEMP/cua" && tar -xzf "$RUNNER_TEMP/cua.tgz" -C "$RUNNER_TEMP/cua"
           find "$RUNNER_TEMP/cua" -maxdepth 3 | head -30
-          app=$(find "$RUNNER_TEMP/cua" -maxdepth 3 -name 'CuaDriver.app' | head -1)
-          if [ -n "$app" ]; then
-            sudo rm -rf /Applications/CuaDriver.app; sudo cp -R "$app" /Applications/
-            codesign --verify --strict --verbose=2 /Applications/CuaDriver.app && echo codesign_ok
-            exe="/Applications/CuaDriver.app/Contents/MacOS/$(defaults read /Applications/CuaDriver.app/Contents/Info CFBundleExecutable)"
-          else
-            exe=$(find "$RUNNER_TEMP/cua" -type f -name 'cua-driver*' -perm -u+x | head -1)
-          fi
+          # Test-only: no /Applications install; use the bare pinned binary as an upstream-documented
+          # embedded child of the runner shell (EMBEDDING.md "spawn serve --embedded directly").
+          exe=$(find "$RUNNER_TEMP/cua" -maxdepth 2 -type f -name 'cua-driver' -perm -u+x | head -1)
+          codesign -dv "$exe" 2>&1 | grep -E 'Identifier|TeamIdentifier' || true
+          ls -d /Applications/CuaDriver.app 2>/dev/null || echo "no /Applications/CuaDriver.app (expected)"
           echo "exe=$exe" >> "$GITHUB_OUTPUT"
           "$exe" --version || true
           "$exe" permissions status --json || true
+          CUA_DRIVER_EMBEDDED=1 "$exe" check_permissions --json 2>&1 | head -40 || true
       - name: TCC / display preflight (report only)
         run: |
           cat > "$RUNNER_TEMP/pre.swift" <<'EOF'
@@ -113,14 +111,14 @@ jobs:
         run: |
           export HERMES_HOME="$RUNNER_TEMP/hermes-home"; mkdir -p "$HERMES_HOME"
           printf 'computer_use:\n  backend: cua\n' > "$HERMES_HOME/config.yaml"
-          python cua8tool/.github/cua8/probe.py || echo "probe rc=$?"
+          python cua8tool/.github/cua8/probe.py --embedded-direct || echo "probe rc=$?"
           "$HERMES_CUA_DRIVER_CMD" permissions status --json || true
           ls -la "$PROBE_OUT" || true
       - name: Upload synthetic-fixture evidence
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: cua8-mac-probe
+          name: cua9-mac-probe
           path: |
             ${{ runner.temp }}/probe
             ${{ runner.temp }}/fixture.log

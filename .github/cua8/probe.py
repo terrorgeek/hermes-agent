@@ -73,7 +73,18 @@ def call(tag, args):
     return obj
 
 
+def install_test_spawn():
+    """Test harness only (production code untouched): spawn `cua-driver serve --embedded` directly as a child of
+    this runner-shell process tree, per upstream EMBEDDING.md, instead of production's `open -a CuaDriver.app`
+    (which runs under the separate com.trycua.driver TCC identity this disposable runner has not granted)."""
+    from tools.computer_use import cua_backend_daemon as d
+    d._embedded_daemon_spawn_command = lambda driver_cmd, serve_args, *, platform, app_path=None: [driver_cmd, *serve_args]
+    print("TEST HARNESS: direct embedded spawn installed")
+
+
 def main():
+    if "--embedded-direct" in sys.argv:
+        install_test_spawn()
     from tools.computer_use import program
     print("quickjs program.available() =", program.available())
     call("list_windows", {"action": "list_windows"})
@@ -97,6 +108,15 @@ def main():
     call("program_live_type", {"action": "program", "code": (
         "live(function*(){ yield refresh(); const f = find(/seed-text/i); emit(f.length);"
         " if (f.length===1 && f[0].center) { click(...f[0].center); key('cmd+a'); type('cua8-sentinel'); } })")})
+    try:
+        from tools.computer_use import cua_backend as cb
+        import subprocess
+        drv = os.environ["HERMES_CUA_DRIVER_CMD"]
+        for socks in [p for p in os.popen("ls /tmp/*cua* $TMPDIR/*cua* 2>/dev/null").read().split() if p.endswith(".sock")][:3]:
+            r = subprocess.run([drv, "call", "check_permissions", "--socket", socks], capture_output=True, text=True, timeout=10)
+            print("check_permissions via", socks, r.returncode, (r.stdout or r.stderr)[:1500])
+    except Exception as e:
+        print("perm-sock probe error", e)
     json.dump(results, open(f"{OUT}/probe.json", "w"), indent=1, default=str)
     print("FINAL fixture log:\n" + "\n".join(log_lines()))
     print("FINAL counts Alpha=%d Bravo=%d typed=%s" % (clicks("Alpha"), clicks("Bravo"),
