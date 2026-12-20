@@ -1,0 +1,32 @@
+
+"""Independent grader: reads only fixture log + probe.json; never calls Hermes."""
+import json, os, re, sys
+OUT=os.environ["PROBE_OUT"]; log=open(os.environ["FIXTURE_LOG"],encoding="utf-8",errors="replace").read().splitlines()
+P={r["tag"]:r for r in json.load(open(f"{OUT}/probe.json"))}
+def ev(tag): return P.get(tag,{}).get("new_fixture_events",[])
+def has(tag,pat): return any(re.search(pat,l) for l in ev(tag))
+def txt(tag): return json.dumps(P.get(tag,{}).get("result",{})).lower()
+G=[]
+def g(name,ok,detail=""): G.append({"check":name,"pass":bool(ok),"detail":detail}); print(("PASS" if ok else "FAIL"),name,detail)
+g("fg single click hit Alpha Button only", has("fg_click_alpha_button","click Alpha Button") and not has("fg_click_alpha_button","click Bravo|text Bravo"), ev("fg_click_alpha_button"))
+g("fg single type landed in Alpha Field", any("text Alpha cua9-single-alpha" in l for l in log) and not any("text Bravo cua9-single-alpha" in l for l in log))
+g("notebook press Bravo Button exactly once", sum(1 for l in ev("prog_press_bravo") if "click Bravo Button" in l)==1 and not has("prog_press_bravo","Alpha Button"), ev("prog_press_bravo"))
+g("notebook live type landed in Bravo only", any("text Bravo cua9-nb-bravo" in l for l in log) and not any("text Alpha cua9-nb-bravo" in l for l in log))
+g("wrong-window press refused, no Alpha click", not has("prog_wrong_window_press_alpha","click Alpha Button") and bool(re.search(r'"error"|no (match|control)|not found',txt("prog_wrong_window_press_alpha"))), txt("prog_wrong_window_press_alpha")[:300])
+g("modal opened", has("prog_open_modal","modal shown|click Open Modal"), ev("prog_open_modal"))
+g("notebook press behind modal produced no Alpha click", not has("prog_press_alpha_behind_modal","click Alpha Button"), txt("prog_press_alpha_behind_modal")[:300])
+modal_up=any("modal shown" in l for l in log) and not any("modal closed" in l for l in ev("prog_open_modal")+ev("list_windows_modal")+ev("prog_shot_modal")+ev("prog_press_alpha_behind_modal")+ev("capture_alpha_modal"))
+g("modal was actually up during behind-modal attempts", modal_up)
+g("fg click behind modal produced no Alpha click", modal_up and not has("fg_click_alpha_behind_modal","click Alpha Button"), ev("fg_click_alpha_behind_modal"))
+g("modal dismissed via notebook", any("click Modal OK" in l for l in log))
+g("no stray Bravo text from Alpha steps", not any(re.search("text Bravo cua9-single",l) for l in log))
+Q=json.load(open(f"{OUT}/guard.json"))
+g("direct: focused Alpha foreground not blocked (positive)", Q["fg_hwnd_is_alpha"] and Q["direct_alpha_fg_focused_not_blocked"] is False, Q)
+g("direct: bad PID blocked (bg and fg)", Q["direct_bad_pid_blocked_bg"] and Q["direct_bad_pid_blocked_fg"])
+g("direct: unfocused Bravo fg blocked; dead hwnd blocked", Q["direct_bravo_fg_unfocused_blocked"] and Q["direct_dead_hwnd_blocked"])
+g("e2e: run_steps fg on already-focused Alpha clicked once", sum("click Alpha Button" in l for l in ev("g_runsteps_fg_alpha_focused"))==1, ev("g_runsteps_fg_alpha_focused"))
+g("harness: external switch made Bravo foreground", Q["fg_hwnd_is_bravo_after_switch"] and Q["direct_alpha_fg_after_switch_blocked"])
+r=txt("g_runsteps_fg_alpha_after_switch")
+g("e2e: fg run_steps after switch refused before input", "focus changed or uncertain" in r and '"completed": 0' in r and not any(re.search("click Alpha|SHOULD-NOT-LAND|activated Alpha",l) for l in ev("g_runsteps_fg_alpha_after_switch")), (r[:300], ev("g_runsteps_fg_alpha_after_switch")))
+json.dump(G,open(f"{OUT}/grade.json","w"),indent=1)
+print(f"GRADE {sum(x['pass'] for x in G)}/{len(G)}")

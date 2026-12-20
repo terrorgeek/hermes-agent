@@ -1,0 +1,121 @@
+name: tmp cua9 windows guard9 probe (PR 173479, temporary)
+
+# Temporary isolated probe; runs only on pushes to this throwaway branch. No secrets.
+on:
+  push:
+    branches: ['tmp/cua9-win-guard9-173479']
+
+permissions:
+  contents: read
+
+jobs:
+  win:
+    name: Windows foreground/keyboard/multi-window probe
+    runs-on: windows-latest
+    timeout-minutes: 25
+    env:
+      PR_SHA: ad34ef71b716ceafb2700ec29e59bc8fbeeeea37
+    steps:
+      - name: Checkout exact PR SHA
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ad34ef71b716ceafb2700ec29e59bc8fbeeeea37
+          persist-credentials: false
+          fetch-depth: 1
+      - name: Checkout probe tooling
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: cua9tool
+          sparse-checkout: .github/cua9w
+          persist-credentials: false
+      - name: Apply parent guard9 patch (from probe tooling)
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = "$PR_SHA"
+          git apply --verbose cua9tool/.github/cua9w/guard9.patch
+          git diff --stat; sha256sum cua9tool/.github/cua9w/guard9.patch
+      - name: Platform facts
+        shell: bash
+        run: |
+          git rev-parse HEAD
+          cmd //c ver || true; powershell -c "Add-Type -A System.Windows.Forms; [System.Windows.Forms.Screen]::AllScreens | Format-List; [Environment]::UserInteractive" || true
+      - name: Set up locked Python
+        uses: ./.github/actions/setup-pm
+        with:
+          packages: 'ripgrep'
+          extras: '["all"]'
+          test-environment: 'true'
+      - name: window_elements tests (patched, incl. Windows-marked)
+        continue-on-error: true
+        shell: bash
+        run: |
+          set +e
+          mkdir -p "$RUNNER_TEMP/probe"
+          python -m pytest -p no:cacheprovider -o addopts= -v -rA tests/tools/test_computer_use_window_elements.py 2>&1 | tee "$RUNNER_TEMP/probe/pytest-window-elements.txt" | tail -40
+          rc1=${PIPESTATUS[0]}
+          python -m pytest -p no:cacheprovider -o addopts= -v -rA -m platforms tests/tools/test_computer_use_window_elements.py 2>&1 | tee "$RUNNER_TEMP/probe/pytest-window-elements-platforms.txt" | tail -25
+          rc2=${PIPESTATUS[0]}
+          python -m pytest -p no:cacheprovider -o addopts= -q -rA tests/tools/test_computer_use_program.py -k "dialog or modal" 2>&1 | tee "$RUNNER_TEMP/probe/pytest-dialog.txt" | tail -12
+          rc3=${PIPESTATUS[0]}
+          echo "rc_all=$rc1 rc_platforms=$rc2 rc_dialog=$rc3" | tee "$RUNNER_TEMP/probe/pytest-rc.txt"
+          [ $rc1 -eq 0 ] && [ $rc2 -eq 0 ]
+      - name: Install pinned TryCUA driver
+        id: driver
+        shell: bash
+        run: |
+          set -euo pipefail
+          read url sha < <(python -c "import json;a=json.load(open('pm/lock.json'))
+          def f(o):
+            if isinstance(o,dict):
+              if 'cua-driver' in o: return o['cua-driver']
+              for v in o.values():
+                r=f(v)
+                if r: return r
+          d=f(a)['artifacts']['win32-x64'];print(d['url'],d['sha256'])" | tr -d '\r')
+          echo "$url $sha"
+          curl -fsSL -o "$RUNNER_TEMP/cua.zip" "$url"
+          echo "$sha  $RUNNER_TEMP/cua.zip" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/cua" && powershell -NoProfile -c "Expand-Archive -Path '$(cygpath -w "$RUNNER_TEMP/cua.zip")' -DestinationPath '$(cygpath -w "$RUNNER_TEMP/cua")'"
+          find "$RUNNER_TEMP/cua" -maxdepth 3 | head -20
+          exe=$(find "$RUNNER_TEMP/cua" -maxdepth 3 -type f -iname 'cua-driver.exe' | head -1)
+          echo "exe=$(cygpath -w "$exe")" >> "$GITHUB_OUTPUT"
+          "$exe" --version || true
+      - name: Build and launch Win32 synthetic fixtures
+        shell: pwsh
+        run: |
+          $csc="$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+          & $csc /nologo /target:winexe /out:"$env:RUNNER_TEMP\AlphaApp.exe" /r:System.Windows.Forms.dll /r:System.Drawing.dll cua9tool\.github\cua9w\Fixture.cs
+          Copy-Item "$env:RUNNER_TEMP\AlphaApp.exe" "$env:RUNNER_TEMP\BravoApp.exe"
+          $env:FIXTURE_LOG="$env:RUNNER_TEMP\fixture.log"
+          Start-Process "$env:RUNNER_TEMP\AlphaApp.exe" -ArgumentList Alpha
+          Start-Sleep 2
+          Start-Process "$env:RUNNER_TEMP\BravoApp.exe" -ArgumentList Bravo
+          Start-Sleep 4; Get-Content $env:FIXTURE_LOG
+      - name: Live Hermes computer_use probe
+        shell: bash
+        env:
+          HERMES_CUA_DRIVER_CMD: ${{ steps.driver.outputs.exe }}
+          FIXTURE_LOG: ${{ runner.temp }}\fixture.log
+          PROBE_OUT: ${{ runner.temp }}\probe
+          HERMES_YOLO_MODE: '1'
+        run: |
+          export HERMES_HOME="$RUNNER_TEMP/hermes-home"; mkdir -p "$HERMES_HOME"
+          printf 'computer_use:\n  backend: cua\n' > "$HERMES_HOME/config.yaml"
+          timeout 600 python cua9tool/.github/cua9w/probe.py || echo "probe rc=$?"
+      - name: Independent grade (fixture log only)
+        if: always()
+        shell: bash
+        env:
+          FIXTURE_LOG: ${{ runner.temp }}\fixture.log
+          PROBE_OUT: ${{ runner.temp }}\probe
+        run: python cua9tool/.github/cua9w/grade.py || true
+      - name: Upload synthetic-fixture evidence
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: cua9-win-guard9-probe
+          path: |
+            ${{ runner.temp }}/probe
+            ${{ runner.temp }}/fixture.log
+          retention-days: 3
+          if-no-files-found: warn
