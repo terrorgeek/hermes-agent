@@ -1,0 +1,83 @@
+diff --git a/tools/computer_use/backend.py b/tools/computer_use/backend.py
+index 5024eaba6fbd..e345d13cc81b 100644
+--- a/tools/computer_use/backend.py
++++ b/tools/computer_use/backend.py
+@@ -13,6 +13,12 @@ from typing import Any, Dict, List, Optional, Tuple
+ from agent.provider_base import ProviderBase
+ 
+ 
++# Exact capture note for a local macOS window that yielded no pixels and no elements (no probe ran).
++MAC_EMPTY_CAPTURE_HINT = ("macOS returned no pixels or elements for this window; CuaDriver may be missing Accessibility "
++                          "or Screen Recording permission. Check CuaDriver under System Settings > Privacy & Security "
++                          "> Accessibility and Screen Recording, then run `hermes computer-use doctor`")
++
++
+ @dataclass
+ class UIElement:
+     """One interactable element on the current screen."""
+diff --git a/tools/computer_use/cua_backend_capture.py b/tools/computer_use/cua_backend_capture.py
+index 91b696e43c62..acee14a650f8 100644
+--- a/tools/computer_use/cua_backend_capture.py
++++ b/tools/computer_use/cua_backend_capture.py
+@@ -13,7 +13,7 @@ import sys
+ from contextlib import contextmanager
+ from typing import TYPE_CHECKING, Any, Callable, Dict, Generator, List, Optional, Tuple
+ 
+-from tools.computer_use.backend import ActionResult, CaptureResult, UIElement
++from tools.computer_use.backend import MAC_EMPTY_CAPTURE_HINT, ActionResult, CaptureResult, UIElement
+ from tools.computer_use.cua_backend_input import _BTF_UNSUPPORTED_MSG
+ from tools.computer_use.cua_backend_parse import (
+     _apps_from_windows, _image_dimensions_from_bytes, _image_from_tool_result, _ingest_windows, _is_placeholder_id,
+@@ -123,6 +123,7 @@ def _is_desktop_window(w: dict[str, Any], names: tuple[str, ...] = _DESKTOP_WIND
+ 
+ class _CaptureMixin:
+     """capture()/list_windows()/list_apps()/focus_app() and their window-discovery helpers."""
++    _local_mac = sys.platform == "darwin"  # the driver runs on this Mac (False for a user's-device driver)
+ 
+     if TYPE_CHECKING:
+         _session: Any
+@@ -399,7 +400,8 @@ class _CaptureMixin:
+         png_bytes_len, width, height = _png_metrics(png_b64, 0, 0) if png_b64 else (0, 0, 0)
+         return CaptureResult(mode=mode, width=width, height=height, png_b64=png_b64, elements=elements, app=app_name,
+                              window_title=window_title, png_bytes_len=png_bytes_len, image_mime_type=image_mime_type,
+-                             ax_max_elements=0 if mode == "vision" else self._gws_args().get("max_elements", 0))
++                             ax_max_elements=0 if mode == "vision" else self._gws_args().get("max_elements", 0),
++                             note=MAC_EMPTY_CAPTURE_HINT if self._local_mac and not (png_b64 or elements) else "")
+ 
+     def _capture_full_screen(self, mode: str) -> CaptureResult:
+         """Composited PrtScn-style grab via `get_desktop_state` (the shell window would only show wallpaper + icons).
+diff --git a/tools/computer_use/cua_backend_device.py b/tools/computer_use/cua_backend_device.py
+index 1c609a1c2428..cfbe6b2f73d4 100644
+--- a/tools/computer_use/cua_backend_device.py
++++ b/tools/computer_use/cua_backend_device.py
+@@ -186,6 +186,7 @@ def _listed_tools(output: str) -> list[SimpleNamespace]:
+ 
+ class DeviceCuaBackend(CuaDriverBackend):
+     """``CuaDriverBackend`` whose driver runs on the user's computer (``_DeviceCuaSession``)."""
++    _local_mac = False
+ 
+     def __init__(self, env_for_call: Callable[[], Any], temp_dir: str, permission_mode: str = "standard",
+                  *, windows: bool = False) -> None:
+diff --git a/tools/computer_use/tool.py b/tools/computer_use/tool.py
+index 5ac66fc48456..4573371f3bd1 100644
+--- a/tools/computer_use/tool.py
++++ b/tools/computer_use/tool.py
+@@ -26,7 +26,7 @@ from hermes_constants import get_hermes_home_override
+ 
+ from agent.image_eviction_policy import image_dimensions_from_bytes
+ from tools.computer_use import observation, program
+-from tools.computer_use.backend import ActionResult, CaptureResult, ComputerUseBackend, UIElement
++from tools.computer_use.backend import MAC_EMPTY_CAPTURE_HINT, ActionResult, CaptureResult, ComputerUseBackend, UIElement
+ from tools.computer_use.cua_backend_parse import _parse_key_combo, _positive_int
+ from tools.computer_use.notebook import Dialog, Notebook, binding, lookup
+ 
+@@ -817,7 +817,8 @@ def _observe(backend, args, target, fence, session_id, report, verify_pattern=No
+         response = _do_capture(backend, "capture", options, fence, session_id)
+         fence()
+         if not book.target or (target and target != book.target):
+-            return _observation_failure(backend, report, "No matching window capture")
++            return _observation_failure(backend, report, "No matching window capture" + (
++                f": {MAC_EMPTY_CAPTURE_HINT}" if MAC_EMPTY_CAPTURE_HINT in str(response) else ""))
+         if target != original:
+             windows = observation.inventory(backend)
+             fence()

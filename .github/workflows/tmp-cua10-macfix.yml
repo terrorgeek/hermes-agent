@@ -1,9 +1,9 @@
-name: tmp cua8 mac probe (PR 173479, temporary)
+name: tmp cua10 mac empty-capture hint probe (temporary)
 
 # Temporary isolated probe; runs only on pushes to this throwaway branch.
 on:
   push:
-    branches: ['tmp/cua8-mac-173479']
+    branches: ['tmp/cua10-macfix-92478d']
 
 permissions:
   contents: read
@@ -14,22 +14,23 @@ jobs:
     runs-on: blacksmith-12vcpu-macos-latest
     timeout-minutes: 25
     env:
-      PR_SHA: d5237ea023bcadf37bfe63aabd9725f1c2917c60
+      PR_SHA: ad34ef71b716ceafb2700ec29e59bc8fbeeeea37
     steps:
       - name: Checkout exact PR SHA
         uses: useblacksmith/checkout@25227e61ff9dafe400e22fa487b673eac4e4409a  # v1
         with:
-          ref: d5237ea023bcadf37bfe63aabd9725f1c2917c60
+          ref: ad34ef71b716ceafb2700ec29e59bc8fbeeeea37
           persist-credentials: false
       - name: Checkout probe tooling
         uses: useblacksmith/checkout@25227e61ff9dafe400e22fa487b673eac4e4409a  # v1
         with:
-          path: cua8tool
-          sparse-checkout: .github/cua8
+          path: cua10tool
+          sparse-checkout: .github/cua10
           persist-credentials: false
-      - name: Platform facts
+      - name: Platform facts + apply patch under test
         run: |
           git rev-parse HEAD; test "$(git rev-parse HEAD)" = "$PR_SHA"
+          git apply --verbose cua10tool/.github/cua10/macfix.patch && git diff --stat
           sw_vers; uname -m; system_profiler SPDisplaysDataType | grep -i -E 'resolution|display type|online' || true
       - name: Set up locked Python
         uses: ./.github/actions/setup-pm
@@ -48,18 +49,11 @@ jobs:
           print(program.evaluate("state.n=(state.n||0)+1; press(find('ok')[0].index); emit([typeof process, typeof fetch])",
                 [{"index": 3, "role": "AXButton", "label": "OK"}], {}))
           EOF
-      - name: Computer-use unit tests (PR files + mac-marked)
+      - name: Computer-use unit tests (touched modules)
         run: |
-          set +e
-          python -m pytest -q -p no:cacheprovider -o addopts= tests/tools/test_computer_use_program.py \
-            tests/tools/test_computer_use_notebook.py tests/tools/test_computer_use_observation.py \
-            tests/tools/test_computer_use_run_steps.py tests/tools/test_computer_use_entry.py \
-            tests/tools/test_computer_use_gestures.py tests/gateway/test_computer_use_opening.py 2>&1 | tail -25
-          rc1=${PIPESTATUS[0]}
-          python -m pytest -q -p no:cacheprovider -o addopts= tests/tools/ -k computer_use -m platforms 2>&1 | tail -15
-          rc2=${PIPESTATUS[0]}
-          echo "rc_pr_files=$rc1 rc_mac_marked=$rc2"
-          [ $rc1 -eq 0 ] && { [ $rc2 -eq 0 ] || [ $rc2 -eq 5 ]; }
+          python -m pytest -q -p no:cacheprovider -o addopts= tests/tools/test_computer_use_capture_routing.py \
+            tests/tools/test_computer_use_fullscreen_capture.py tests/tools/test_computer_use_device_target.py \
+            tests/tools/test_computer_use_observation.py tests/tools/test_computer_use_empty_discovery_diagnosis.py 2>&1 | tail -15
       - name: Install pinned TryCUA driver
         id: driver
         run: |
@@ -100,7 +94,7 @@ jobs:
           swiftc -o "$RUNNER_TEMP/pre" "$RUNNER_TEMP/pre.swift" && "$RUNNER_TEMP/pre" || true
       - name: Build and launch synthetic fixture
         run: |
-          swiftc -O -o "$RUNNER_TEMP/CUA8Fixture" cua8tool/.github/cua8/Fixture.swift
+          swiftc -O -o "$RUNNER_TEMP/CUA8Fixture" cua10tool/.github/cua10/Fixture.swift
           export FIXTURE_LOG="$RUNNER_TEMP/fixture.log"
           nohup "$RUNNER_TEMP/CUA8Fixture" > "$RUNNER_TEMP/fixture.out" 2>&1 &
           sleep 4; cat "$FIXTURE_LOG" || true
@@ -113,16 +107,18 @@ jobs:
         run: |
           export HERMES_HOME="$RUNNER_TEMP/hermes-home"; mkdir -p "$HERMES_HOME"
           printf 'computer_use:\n  backend: cua\n' > "$HERMES_HOME/config.yaml"
-          python cua8tool/.github/cua8/probe.py || echo "probe rc=$?"
+          python cua10tool/.github/cua10/probe.py 2>&1 | tee "$RUNNER_TEMP/probe.txt" || echo "probe rc=$?"
+          echo "HINT_LINES=$(grep -c 'CuaDriver may be missing Accessibility' "$RUNNER_TEMP/probe.txt")"
           "$HERMES_CUA_DRIVER_CMD" permissions status --json || true
           ls -la "$PROBE_OUT" || true
       - name: Upload synthetic-fixture evidence
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: cua8-mac-probe
+          name: cua10-macfix-92478d
           path: |
             ${{ runner.temp }}/probe
             ${{ runner.temp }}/fixture.log
+            ${{ runner.temp }}/probe.txt
           retention-days: 3
           if-no-files-found: warn
