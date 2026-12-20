@@ -113,7 +113,7 @@ jobs:
         run: |
           export HERMES_HOME="$RUNNER_TEMP/hermes-home"; mkdir -p "$HERMES_HOME"
           printf 'computer_use:\n  backend: cua\n' > "$HERMES_HOME/config.yaml"
-          timeout 300 python cua8tool/.github/cua8/probe.py || echo "probe rc=$?"
+          python cua8tool/.github/cua8/probe.py || echo "probe rc=$?"
           "$HERMES_CUA_DRIVER_CMD" permissions status --json || true
           ls -la "$PROBE_OUT" || true
       - name: Upload synthetic-fixture evidence
