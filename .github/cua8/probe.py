@@ -56,7 +56,7 @@ def call(tag, args):
     t0 = time.monotonic()
     before = {"Alpha": clicks("Alpha"), "Bravo": clicks("Bravo"), "lines": len(log_lines())}
     try:
-        raw = handle_computer_use(args, session_id="cua8-mac", task_id=None)
+        raw = handle_computer_use(args, session_id="cua10-probe", task_id=None)
         obj = json.loads(raw) if isinstance(raw, str) else raw
     except Exception as e:
         obj = {"exception": repr(e), "tb": traceback.format_exc()[-3000:]}
@@ -105,6 +105,8 @@ def main():
     call("program_shot", {"action": "program", "code": "shot()"})
     call("program_press_bravo", {"action": "program",
                                  "code": "var w = bindApp(); emit(windows.length); emit(target); w.press('Bravo');"})
+    call("program_press_missing_negative", {"action": "program",
+                                 "code": "var w = bindApp(); w.press('Charlie');"})
     call("program_live_type", {"action": "program", "code": (
         "live(function*(){ yield refresh(); const f = find(/seed-text/i); emit(f.length);"
         " if (f.length===1 && f[0].center) { click(...f[0].center); key('cmd+a'); type('cua8-sentinel'); } })")})
@@ -119,7 +121,7 @@ def main():
         print("perm-sock probe error", e)
     json.dump(results, open(f"{OUT}/probe.json", "w"), indent=1, default=str)
     print("FINAL fixture log:\n" + "\n".join(log_lines()))
-    print("FINAL counts Alpha=%d Bravo=%d typed=%s" % (clicks("Alpha"), clicks("Bravo"),
+    print("FINAL counts Alpha=%d Bravo=%d Charlie=%d typed=%s" % (clicks("Alpha"), clicks("Bravo"), clicks("Charlie"),
           any("text cua8-sentinel" in l for l in log_lines())))
 
 

@@ -1,25 +1,29 @@
-name: tmp cua9 mac probe (PR 173479, temporary)
+name: tmp cua10 bravo probe (PR 173479, temporary)
 
 # Temporary isolated probe; runs only on pushes to this throwaway branch.
 on:
   push:
-    branches: ['tmp/cua9-mac-173479']
+    branches: ['tmp/cua10-bravo']
 
 permissions:
   contents: read
 
 jobs:
   mac:
-    name: macOS arm64 computer-use probe
+    name: macOS bravo ${{ matrix.lane }}
     runs-on: blacksmith-12vcpu-macos-latest
     timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        lane: [red, green]
     env:
-      PR_SHA: ac6c040f67165148c1cb746c3bade9083b740d96
+      PR_SHA: ad34ef71b716ceafb2700ec29e59bc8fbeeeea37
     steps:
       - name: Checkout exact PR SHA
         uses: useblacksmith/checkout@25227e61ff9dafe400e22fa487b673eac4e4409a  # v1
         with:
-          ref: ac6c040f67165148c1cb746c3bade9083b740d96
+          ref: ad34ef71b716ceafb2700ec29e59bc8fbeeeea37
           persist-credentials: false
       - name: Checkout probe tooling
         uses: useblacksmith/checkout@25227e61ff9dafe400e22fa487b673eac4e4409a  # v1
@@ -31,6 +35,10 @@ jobs:
         run: |
           git rev-parse HEAD; test "$(git rev-parse HEAD)" = "$PR_SHA"
           sw_vers; uname -m; system_profiler SPDisplaysDataType | grep -i -E 'resolution|display type|online' || true
+      - name: Apply candidate fix (green lane only)
+        if: matrix.lane == 'green'
+        run: |
+          if [ -s cua8tool/.github/cua8/fix.patch ]; then git apply -v cua8tool/.github/cua8/fix.patch; git diff --stat; else echo "no fix.patch"; fi
       - name: Set up locked Python
         uses: ./.github/actions/setup-pm
         with:
@@ -49,6 +57,7 @@ jobs:
                 [{"index": 3, "role": "AXButton", "label": "OK"}], {}))
           EOF
       - name: Computer-use unit tests (PR files + mac-marked)
+        if: matrix.lane == 'green'
         run: |
           set +e
           python -m pytest -q -p no:cacheprovider -o addopts= tests/tools/test_computer_use_program.py \
@@ -112,13 +121,14 @@ jobs:
           export HERMES_HOME="$RUNNER_TEMP/hermes-home"; mkdir -p "$HERMES_HOME"
           printf 'computer_use:\n  backend: cua\n' > "$HERMES_HOME/config.yaml"
           python cua8tool/.github/cua8/probe.py --embedded-direct || echo "probe rc=$?"
+          python cua8tool/.github/cua8/diag.py || echo "diag rc=$?"
           "$HERMES_CUA_DRIVER_CMD" permissions status --json || true
           ls -la "$PROBE_OUT" || true
       - name: Upload synthetic-fixture evidence
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: cua9-mac-probe
+          name: cua10-bravo-${{ matrix.lane }}
           path: |
             ${{ runner.temp }}/probe
             ${{ runner.temp }}/fixture.log
