@@ -1,0 +1,52 @@
+diff --git a/tools/computer_use/cua_backend_capture.py b/tools/computer_use/cua_backend_capture.py
+index 91b696e43c62..e23d576102b7 100644
+--- a/tools/computer_use/cua_backend_capture.py
++++ b/tools/computer_use/cua_backend_capture.py
+@@ -20,7 +20,7 @@ from tools.computer_use.cua_backend_parse import (
+     _is_real_app_window, _parse_elements_from_structured, _parse_elements_from_tree, _parse_xprop_net_active_window,
+     _positive_int, _split_tree_text, _windows_from_tool_result, _z_index_uninformative,
+ )
+-from tools.computer_use.native_ax import AXRead, parse_read
++from tools.computer_use.native_ax import AXRead, IncompleteAXWalk, parse_read
+ 
+ logger = logging.getLogger("tools.computer_use.cua_backend")
+ 
+@@ -284,7 +284,13 @@ class _CaptureMixin:
+                 or not all(self._session.supports_input_property("get_window_state", key)
+                            for key in ("query", "include_screenshot"))):
+             return self.capture(mode="ax", app=app, pid=pid, window_id=window_id)
+-        result = self.read_ax(pid=pid, window_id=window_id, query=label)
++        try:
++            result = self.read_ax(pid=pid, window_id=window_id, query=label)
++        except IncompleteAXWalk:
++            # cua-driver certifies elements_complete only on Windows; macOS reports false even for a full,
++            # untruncated walk. A filtered projection then cannot prove uniqueness, so resolve on the exact
++            # pid/window full AX capture, which the caller checks for caps, title and ambiguity.
++            return self.capture(mode="ax", app=app, pid=pid, window_id=window_id)
+         if result.capture is None:
+             raise ValueError("No fresh AX projection")
+         return result.capture
+diff --git a/tools/computer_use/native_ax.py b/tools/computer_use/native_ax.py
+index 3698826ffe88..baa1bc5f0433 100644
+--- a/tools/computer_use/native_ax.py
++++ b/tools/computer_use/native_ax.py
+@@ -7,6 +7,10 @@ from tools.computer_use.backend import CaptureResult, UIElement
+ from tools.computer_use.cua_backend_parse import _parse_elements_from_structured
+ 
+ 
++class IncompleteAXWalk(ValueError):
++    """The driver did not certify a complete walk, so a query projection cannot prove uniqueness."""
++
++
+ @dataclass(frozen=True)
+ class AXRead:
+     """A since read never arms actions, even when the driver falls back to a full result."""
+@@ -41,7 +45,7 @@ def parse_read(sc: dict[str, Any], args: dict[str, Any]) -> AXRead:
+     if not isinstance(snapshot, str) or not snapshot or snapshot == args.get("since"):
+         raise ValueError("No fresh AX snapshot")
+     if sc.get("truncated") is not False or sc.get("elements_complete") is not True:
+-        raise ValueError("Incomplete AX walk; narrow the query or capture again")
++        raise IncompleteAXWalk("Incomplete AX walk; narrow the query or capture again")
+     if "since" in args:
+         status = sc.get("since_status")
+         if (not isinstance(status, str) or not status
